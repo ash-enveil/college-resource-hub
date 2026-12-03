@@ -1,7 +1,7 @@
 # 代码优化说明
 
 > 对象：本仓库全部源码（`backend/`、`frontend/`、`recommend-service/`）
-> 对照基准：优化前快照 `项目源码.zip`（137 个文件，随答辩材料包提供）
+> 对照基准：优化前快照 `03_项目源码.zip`（137 个文件，随答辩材料包提供）
 > 优化范围：`backend`（Spring Boot 3.3.5）、`frontend`（Vue 3 + Vite 6）、`recommend-service`（FastAPI + 纯 Python item-CF）
 > 改动规模：**28 个文件修改 + 2 个文件新增，+843 / −504 行**；`pom.xml`、`package.json`、`requirements.txt` 均未改动，**零新增依赖**
 
@@ -151,5 +151,5 @@
 
 补充说明：
 
-- 仓库当前是**工作区改动**状态（`git status` 30 项），未做 `git commit`，答辩前可自行提交；若要回退到优化前，`git checkout -- .` 恢复被改文件后，再删除新增的 `common/TextUtils.java`、`common/Statuses.java` 即可与 `项目源码.zip` 完全一致。
+- 本次改动已提交并推送到 GitHub（优化提交 `bbafc7c`，文档归档 `605fd79`）；若要回退，`git revert bbafc7c`（保留历史）或 `git reset --hard bbafc7c^`（丢弃该提交）即可回到优化前状态。
 - 本轮所有验证都在本机完成：JDK 21.0.6、Node 20、Python 3.12（虚拟环境）与系统 Python 3.12 各跑过一遍算法测试。
