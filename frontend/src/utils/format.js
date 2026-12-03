@@ -1,11 +1,22 @@
 // 通用格式化与浏览器下载工具。
 
+/** 补零：1 → "01" */
+const pad2 = (value) => String(value).padStart(2, '0')
+
+/**
+ * 宽松解析后端时间字符串：兼容 "2026-12-03 10:00:00" 与 ISO 格式，解析失败返回 null。
+ */
+function toDate(value) {
+  if (!value) return null
+  const date = new Date(String(value).replace(' ', 'T'))
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
 export function formatDate(value) {
   if (!value) return '—'
-  const date = new Date(String(value).replace(' ', 'T'))
-  if (Number.isNaN(date.getTime())) return String(value)
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const date = toDate(value)
+  if (!date) return String(value)
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
 }
 
 export function formatSize(bytes) {

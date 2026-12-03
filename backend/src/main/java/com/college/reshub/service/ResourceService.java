@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.college.reshub.common.BizException;
 import com.college.reshub.common.Enums;
+import com.college.reshub.common.Statuses;
+import com.college.reshub.common.TextUtils;
 import com.college.reshub.dto.ResourceUpdateForm;
 import com.college.reshub.entity.Chapter;
 import com.college.reshub.entity.Favorite;
@@ -27,18 +29,20 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
+import java.util.Objects;
 
+/**
+ * 资源主流程：检索、上传、维护、审核上下架、浏览下载与收藏。
+ * 状态流转：PENDING → APPROVED/REJECTED，APPROVED 且 ON 才对普通用户可见。
+ */
 @Service
 @RequiredArgsConstructor
 public class ResourceService {
 
-    private static final String APPROVED = "APPROVED";
-    private static final String REJECTED = "REJECTED";
-    private static final String PENDING = "PENDING";
-    private static final String ON = "ON";
-    private static final String OFF = "OFF";
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final String UNTITLED = "未命名资源";
 
     private final ResourceMapper resourceMapper;
     private final ResourceSearchMapper resourceSearchMapper;
@@ -55,15 +59,16 @@ public class ResourceService {
 
     public Page<Resource> search(ResourceQuery query, boolean onlyVisible) {
         long pageNo = Math.max(1, query.page());
-        long pageSize = Math.min(100, Math.max(1, query.size()));
+        long pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, query.size()));
         Page<Resource> page = new Page<>(pageNo, pageSize);
 
-        String auditStatus = onlyVisible ? APPROVED : upper(query.auditStatus());
-        String shelfStatus = onlyVisible ? ON : upper(query.shelfStatus());
+        // 面向普通用户的检索强制只看“已通过 + 已上架”，忽略前端传来的状态条件
+        String auditStatus = onlyVisible ? Statuses.APPROVED : TextUtils.upper(query.auditStatus());
+        String shelfStatus = onlyVisible ? Statuses.SHELF_ON : TextUtils.upper(query.shelfStatus());
         Long uploaderId = onlyVisible ? null : query.uploaderId();
 
         return (Page<Resource>) resourceSearchMapper.search(page,
-                upper(query.type()), upper(query.category()),
+                TextUtils.upper(query.type()), TextUtils.upper(query.category()),
                 query.courseId(), query.chapterId(), query.competitionCategoryId(), query.keyword(),
                 auditStatus, shelfStatus, uploaderId);
     }
@@ -77,7 +82,7 @@ public class ResourceService {
     }
 
     public Resource detailFor(Resource resource, LoginUser user) {
-        boolean visible = APPROVED.equals(resource.getAuditStatus()) && ON.equals(resource.getShelfStatus());
+        boolean visible = isVisible(resource);
         boolean owner = user != null && (isAdmin(user) || user.id().equals(resource.getUploaderId()));
         if (!visible && !owner) {
             throw BizException.notFound("资源不存在或未上架");
@@ -116,7 +121,7 @@ public class ResourceService {
         resource.setCompetitionCategoryId(form.competitionCategoryId());
         resource.setUploaderId(operator.id());
         resource.setVersion(form.version());
-        resource.setTags(normalizeTags(form.tags()));
+        resource.setTags(TextUtils.normalizeTags(form.tags()));
         resource.setExternalUrl(form.externalUrl());
 
         if (hasFile) {
@@ -126,8 +131,8 @@ public class ResourceService {
             resource.setFileSize(stored.size());
         }
 
-        resource.setAuditStatus(PENDING);
-        resource.setShelfStatus(OFF);
+        resource.setAuditStatus(Statuses.PENDING);
+        resource.setShelfStatus(Statuses.SHELF_OFF);
         resource.setViewCount(0);
         resource.setDownloadCount(0);
         resource.setFavoriteCount(0);
@@ -142,15 +147,12 @@ public class ResourceService {
         if (files == null || files.isEmpty()) {
             throw new BizException("请选择要上传的文件");
         }
-        return files.stream().map(file -> {
-            ResourceForm single = new ResourceForm(form.type(), form.category(),
-                    files.size() == 1 && StringUtils.hasText(form.title())
-                            ? form.title()
-                            : baseName(file.getOriginalFilename()),
-                    form.description(), form.courseId(), form.chapterId(),
-                    form.competitionCategoryId(), form.version(), form.tags(), null);
-            return create(file, single, operator);
-        }).toList();
+        boolean singleFile = files.size() == 1;
+        List<Resource> created = new ArrayList<>(files.size());
+        for (MultipartFile file : files) {
+            created.add(create(file, forBatchItem(form, file, singleFile), operator));
+        }
+        return created;
     }
 
     // ---------- 维护 ----------
@@ -173,12 +175,12 @@ public class ResourceService {
         resource.setChapterId(form.chapterId());
         resource.setCompetitionCategoryId(form.competitionCategoryId());
         resource.setVersion(form.version());
-        resource.setTags(normalizeTags(form.tags()));
+        resource.setTags(TextUtils.normalizeTags(form.tags()));
         resource.setExternalUrl(form.externalUrl());
         // 已上架资源修改内容后重新进入审核，避免绕过审核更新
-        if (APPROVED.equals(resource.getAuditStatus())) {
-            resource.setAuditStatus(PENDING);
-            resource.setShelfStatus(OFF);
+        if (Statuses.APPROVED.equals(resource.getAuditStatus())) {
+            resource.setAuditStatus(Statuses.PENDING);
+            resource.setShelfStatus(Statuses.SHELF_OFF);
         }
         resource.setUpdatedAt(LocalDateTime.now());
         resourceMapper.updateById(resource);
@@ -210,31 +212,24 @@ public class ResourceService {
             throw new BizException("审核动作必须是 APPROVE 或 REJECT");
         }
         if (auditAction == Enums.AuditAction.APPROVE) {
-            resource.setAuditStatus(APPROVED);
+            resource.setAuditStatus(Statuses.APPROVED);
         } else {
-            resource.setAuditStatus(REJECTED);
-            resource.setShelfStatus(OFF);
+            resource.setAuditStatus(Statuses.REJECTED);
+            resource.setShelfStatus(Statuses.SHELF_OFF);
         }
         resource.setAuditRemark(remark);
         resource.setUpdatedAt(LocalDateTime.now());
         resourceMapper.updateById(resource);
-
-        ResourceAudit log = new ResourceAudit();
-        log.setResourceId(id);
-        log.setAuditorId(auditor.id());
-        log.setAction(auditAction.name());
-        log.setRemark(remark);
-        log.setCreatedAt(LocalDateTime.now());
-        auditMapper.insert(log);
+        auditMapper.insert(buildAuditLog(id, auditAction, remark, auditor));
         return resource;
     }
 
     public Resource shelf(Long id, boolean on) {
         Resource resource = require(id);
-        if (on && !APPROVED.equals(resource.getAuditStatus())) {
+        if (on && !Statuses.APPROVED.equals(resource.getAuditStatus())) {
             throw new BizException("未通过审核的资源不能上架");
         }
-        resource.setShelfStatus(on ? ON : OFF);
+        resource.setShelfStatus(on ? Statuses.SHELF_ON : Statuses.SHELF_OFF);
         resource.setUpdatedAt(LocalDateTime.now());
         resourceMapper.updateById(resource);
         return resource;
@@ -248,7 +243,7 @@ public class ResourceService {
                 .eq(Resource::getId, id)
                 .setSql("view_count = view_count + 1"));
         recordBehavior(user == null ? null : user.id(), id, Enums.BehaviorType.VIEW);
-        resource.setViewCount(resource.getViewCount() + 1);
+        resource.setViewCount((int) (nvl(resource.getViewCount()) + 1));
         return resource;
     }
 
@@ -273,11 +268,7 @@ public class ResourceService {
                 .eq(Favorite::getUserId, user.id())
                 .eq(Favorite::getResourceId, id));
         if (existing == null) {
-            Favorite favorite = new Favorite();
-            favorite.setUserId(user.id());
-            favorite.setResourceId(id);
-            favorite.setCreatedAt(LocalDateTime.now());
-            favoriteMapper.insert(favorite);
+            favoriteMapper.insert(buildFavorite(id, user));
             changeFavoriteCount(id, 1);
             recordBehavior(user.id(), id, Enums.BehaviorType.FAVORITE);
             return true;
@@ -299,8 +290,8 @@ public class ResourceService {
 
     public List<Resource> hot(int limit) {
         return resourceMapper.selectList(Wrappers.<Resource>lambdaQuery()
-                .eq(Resource::getAuditStatus, APPROVED)
-                .eq(Resource::getShelfStatus, ON)
+                .eq(Resource::getAuditStatus, Statuses.APPROVED)
+                .eq(Resource::getShelfStatus, Statuses.SHELF_ON)
                 .orderByDesc(Resource::getViewCount)
                 .orderByDesc(Resource::getDownloadCount)
                 .orderByDesc(Resource::getFavoriteCount)
@@ -316,6 +307,18 @@ public class ResourceService {
     }
 
     // ---------- 内部方法 ----------
+
+    /**
+     * 批量上传时逐条补齐标题：单文件且填了标题就沿用，否则退化为文件名主干。
+     */
+    private ResourceForm forBatchItem(ResourceForm form, MultipartFile file, boolean singleFile) {
+        String title = singleFile && StringUtils.hasText(form.title())
+                ? form.title()
+                : TextUtils.baseName(file.getOriginalFilename(), UNTITLED);
+        return new ResourceForm(form.type(), form.category(), title,
+                form.description(), form.courseId(), form.chapterId(),
+                form.competitionCategoryId(), form.version(), form.tags(), null);
+    }
 
     private void validateAssociation(Enums.ResourceType type, Long courseId, Long chapterId, Long competitionId) {
         if (type == Enums.ResourceType.TEACHING) {
@@ -339,9 +342,11 @@ public class ResourceService {
     }
 
     private void changeFavoriteCount(Long id, int delta) {
+        String amount = String.valueOf(delta);
         resourceMapper.update(null, Wrappers.<Resource>lambdaUpdate()
                 .eq(Resource::getId, id)
-                .setSql("favorite_count = CASE WHEN favorite_count + (" + delta + ") < 0 THEN 0 ELSE favorite_count + (" + delta + ") END")
+                .setSql("favorite_count = CASE WHEN favorite_count + (" + amount
+                        + ") < 0 THEN 0 ELSE favorite_count + (" + amount + ") END")
                 .set(Resource::getUpdatedAt, LocalDateTime.now()));
     }
 
@@ -358,26 +363,34 @@ public class ResourceService {
         recommendCache.evictUser(userId);
     }
 
+    private Favorite buildFavorite(Long resourceId, LoginUser user) {
+        Favorite favorite = new Favorite();
+        favorite.setUserId(user.id());
+        favorite.setResourceId(resourceId);
+        favorite.setCreatedAt(LocalDateTime.now());
+        return favorite;
+    }
+
+    private ResourceAudit buildAuditLog(Long resourceId, Enums.AuditAction action, String remark, LoginUser auditor) {
+        ResourceAudit log = new ResourceAudit();
+        log.setResourceId(resourceId);
+        log.setAuditorId(auditor.id());
+        log.setAction(action.name());
+        log.setRemark(remark);
+        log.setCreatedAt(LocalDateTime.now());
+        return log;
+    }
+
+    private boolean isVisible(Resource resource) {
+        return Statuses.APPROVED.equals(resource.getAuditStatus())
+                && Statuses.SHELF_ON.equals(resource.getShelfStatus());
+    }
+
     private boolean isAdmin(LoginUser user) {
-        return Enums.Role.ADMIN.name().equals(user.role());
+        return Objects.equals(Enums.Role.ADMIN.name(), user.role());
     }
 
-    private String normalizeTags(String tags) {
-        if (!StringUtils.hasText(tags)) {
-            return "";
-        }
-        return String.join(",", tags.split("[,，;；、]+"));
-    }
-
-    private String baseName(String filename) {
-        if (!StringUtils.hasText(filename)) {
-            return "未命名资源";
-        }
-        int dot = filename.lastIndexOf('.');
-        return dot > 0 ? filename.substring(0, dot) : filename;
-    }
-
-    private String upper(String value) {
-        return value == null ? null : value.trim().toUpperCase(Locale.ROOT);
+    private long nvl(Integer value) {
+        return value == null ? 0L : value;
     }
 }

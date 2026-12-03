@@ -2,6 +2,15 @@ import axios from 'axios'
 
 const http = axios.create({ baseURL: '/api', timeout: 20000 })
 
+/** 清理本地登录态并回到登录页（仅在非登录页时跳转，避免重复刷新） */
+function clearSession() {
+  localStorage.removeItem('token')
+  localStorage.removeItem('user')
+  if (location.pathname !== '/login') {
+    location.href = '/login'
+  }
+}
+
 http.interceptors.request.use((config) => {
   const token = localStorage.getItem('token')
   if (token) {
@@ -27,11 +36,7 @@ http.interceptors.response.use(
   (error) => {
     const status = error.response?.status
     if (status === 401) {
-      localStorage.removeItem('token')
-      localStorage.removeItem('user')
-      if (location.pathname !== '/login') {
-        location.href = '/login'
-      }
+      clearSession()
     }
     const message =
       error.response?.data?.message ||

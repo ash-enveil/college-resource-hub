@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.college.reshub.common.BizException;
 import com.college.reshub.common.Enums;
+import com.college.reshub.common.Statuses;
+import com.college.reshub.common.TextUtils;
 import com.college.reshub.dto.LinkForm;
 import com.college.reshub.entity.ExternalLink;
 import com.college.reshub.entity.LinkFavorite;
@@ -18,7 +20,7 @@ import org.springframework.util.StringUtils;
 import java.net.URI;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Locale;
+import java.util.Objects;
 
 /**
  * 外部学习链接：只保存标题、标签和 URL，不抓取第三方内容。
@@ -28,12 +30,14 @@ import java.util.Locale;
 @RequiredArgsConstructor
 public class LinkService {
 
+    private static final int MAX_PAGE_SIZE = 100;
+
     private final ExternalLinkMapper linkMapper;
     private final LinkFavoriteMapper linkFavoriteMapper;
 
     public List<ExternalLink> listApproved(String keyword) {
         return linkMapper.selectList(Wrappers.<ExternalLink>lambdaQuery()
-                .eq(ExternalLink::getStatus, "APPROVED")
+                .eq(ExternalLink::getStatus, Statuses.APPROVED)
                 .and(StringUtils.hasText(keyword), q -> q
                         .like(ExternalLink::getTitle, keyword)
                         .or().like(ExternalLink::getTags, keyword))
@@ -42,9 +46,9 @@ public class LinkService {
     }
 
     public Page<ExternalLink> page(String keyword, String status, long pageNo, long pageSize) {
-        Page<ExternalLink> page = new Page<>(Math.max(1, pageNo), Math.min(100, Math.max(1, pageSize)));
+        Page<ExternalLink> page = new Page<>(Math.max(1, pageNo), Math.min(MAX_PAGE_SIZE, Math.max(1, pageSize)));
         return linkMapper.selectPage(page, Wrappers.<ExternalLink>lambdaQuery()
-                .eq(StringUtils.hasText(status), ExternalLink::getStatus, upper(status))
+                .eq(StringUtils.hasText(status), ExternalLink::getStatus, TextUtils.upper(status))
                 .and(StringUtils.hasText(keyword), q -> q
                         .like(ExternalLink::getTitle, keyword)
                         .or().like(ExternalLink::getTags, keyword)
@@ -59,16 +63,13 @@ public class LinkService {
     }
 
     public ExternalLink create(LinkForm form, LoginUser submitter) {
-        String url = normalizeUrl(form.url());
         ExternalLink link = new ExternalLink();
         link.setTitle(form.title().trim());
-        link.setUrl(url);
-        link.setTags(normalizeTags(form.tags()));
+        link.setUrl(normalizeUrl(form.url()));
+        link.setTags(TextUtils.normalizeTags(form.tags()));
         link.setDescription(form.description());
         link.setSubmitterId(submitter.id());
-        boolean trusted = Enums.Role.ADMIN.name().equals(submitter.role())
-                || Enums.Role.TEACHER.name().equals(submitter.role());
-        link.setStatus(trusted ? "APPROVED" : "PENDING");
+        link.setStatus(isTrusted(submitter) ? Statuses.APPROVED : Statuses.PENDING);
         link.setFavoriteCount(0);
         link.setCreatedAt(LocalDateTime.now());
         link.setUpdatedAt(LocalDateTime.now());
@@ -79,18 +80,14 @@ public class LinkService {
     @Transactional
     public boolean toggleFavorite(Long linkId, LoginUser user) {
         ExternalLink link = linkMapper.selectById(linkId);
-        if (link == null || !"APPROVED".equals(link.getStatus())) {
+        if (link == null || !Statuses.APPROVED.equals(link.getStatus())) {
             throw BizException.notFound("链接不存在或未通过审核");
         }
         LinkFavorite existing = linkFavoriteMapper.selectOne(Wrappers.<LinkFavorite>lambdaQuery()
                 .eq(LinkFavorite::getUserId, user.id())
                 .eq(LinkFavorite::getLinkId, linkId));
         if (existing == null) {
-            LinkFavorite favorite = new LinkFavorite();
-            favorite.setUserId(user.id());
-            favorite.setLinkId(linkId);
-            favorite.setCreatedAt(LocalDateTime.now());
-            linkFavoriteMapper.insert(favorite);
+            linkFavoriteMapper.insert(buildFavorite(linkId, user.id()));
             linkMapper.update(null, Wrappers.<ExternalLink>lambdaUpdate()
                     .eq(ExternalLink::getId, linkId)
                     .setSql("favorite_count = favorite_count + 1"));
@@ -105,7 +102,7 @@ public class LinkService {
 
     public ExternalLink audit(Long id, boolean approve, String remark) {
         ExternalLink link = require(id);
-        link.setStatus(approve ? "APPROVED" : "REJECTED");
+        link.setStatus(approve ? Statuses.APPROVED : Statuses.REJECTED);
         link.setAuditRemark(remark);
         link.setUpdatedAt(LocalDateTime.now());
         linkMapper.updateById(link);
@@ -115,8 +112,7 @@ public class LinkService {
     @Transactional
     public void delete(Long id, LoginUser operator) {
         ExternalLink link = require(id);
-        boolean admin = Enums.Role.ADMIN.name().equals(operator.role());
-        if (!admin && !link.getSubmitterId().equals(operator.id())) {
+        if (!isAdmin(operator) && !Objects.equals(link.getSubmitterId(), operator.id())) {
             throw BizException.forbidden("只能删除自己提交的链接");
         }
         linkFavoriteMapper.delete(Wrappers.<LinkFavorite>lambdaQuery().eq(LinkFavorite::getLinkId, id));
@@ -140,6 +136,27 @@ public class LinkService {
         return link;
     }
 
+    private LinkFavorite buildFavorite(Long linkId, Long userId) {
+        LinkFavorite favorite = new LinkFavorite();
+        favorite.setUserId(userId);
+        favorite.setLinkId(linkId);
+        favorite.setCreatedAt(LocalDateTime.now());
+        return favorite;
+    }
+
+    /** 教师与管理员提交的外链直接通过，学生提交需要审核 */
+    private boolean isTrusted(LoginUser submitter) {
+        return Enums.Role.ADMIN.name().equals(submitter.role())
+                || Enums.Role.TEACHER.name().equals(submitter.role());
+    }
+
+    private boolean isAdmin(LoginUser operator) {
+        return Enums.Role.ADMIN.name().equals(operator.role());
+    }
+
+    /**
+     * 只接受 http/https 且带 host 的地址；非法输入统一转为业务异常。
+     */
     private String normalizeUrl(String raw) {
         String url = raw.trim();
         try {
@@ -154,16 +171,5 @@ public class LinkService {
             throw new BizException("链接地址格式不正确");
         }
         return url;
-    }
-
-    private String normalizeTags(String tags) {
-        if (!StringUtils.hasText(tags)) {
-            return "";
-        }
-        return String.join(",", tags.split("[,，;；、]+"));
-    }
-
-    private String upper(String value) {
-        return value == null ? null : value.trim().toUpperCase(Locale.ROOT);
     }
 }

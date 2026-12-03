@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.college.reshub.common.BizException;
 import com.college.reshub.common.Enums;
+import com.college.reshub.common.Statuses;
+import com.college.reshub.common.TextUtils;
 import com.college.reshub.dto.UserForms;
 import com.college.reshub.entity.ExternalLink;
 import com.college.reshub.entity.Favorite;
@@ -26,11 +28,11 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.function.Function;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -40,6 +42,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class UserService {
+
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_HISTORY_LIMIT = 100;
 
     private final SysUserMapper userMapper;
     private final FavoriteMapper favoriteMapper;
@@ -52,9 +57,9 @@ public class UserService {
     // ---------- 管理员 ----------
 
     public Page<SysUser> page(String keyword, String role, long pageNo, long pageSize) {
-        Page<SysUser> page = new Page<>(Math.max(1, pageNo), Math.min(100, Math.max(1, pageSize)));
+        Page<SysUser> page = new Page<>(Math.max(1, pageNo), Math.min(MAX_PAGE_SIZE, Math.max(1, pageSize)));
         return userMapper.selectPage(page, Wrappers.<SysUser>lambdaQuery()
-                .eq(StringUtils.hasText(role), SysUser::getRole, upper(role))
+                .eq(StringUtils.hasText(role), SysUser::getRole, TextUtils.upper(role))
                 .and(StringUtils.hasText(keyword), q -> q
                         .like(SysUser::getUsername, keyword)
                         .or().like(SysUser::getRealName, keyword))
@@ -73,7 +78,7 @@ public class UserService {
         user.setRealName(form.realName().trim());
         user.setRole(parseRole(form.role()).name());
         user.setSpecialtyId(form.specialtyId());
-        user.setStatus(form.status() == null || form.status().isBlank() ? "ACTIVE" : upper(form.status()));
+        user.setStatus(StringUtils.hasText(form.status()) ? TextUtils.upper(form.status()) : Statuses.ACTIVE);
         user.setCreatedAt(LocalDateTime.now());
         userMapper.insert(user);
         return user;
@@ -81,8 +86,7 @@ public class UserService {
 
     public SysUser update(Long id, UserForms.UpdateForm form, LoginUser operator) {
         SysUser user = require(id);
-        if (user.getId().equals(operator.id()) && Enums.Role.ADMIN.name().equals(user.getRole())
-                && !Enums.Role.ADMIN.name().equals(parseRole(form.role()).name())) {
+        if (user.getId().equals(operator.id()) && isAdmin(user) && !isAdmin(parseRole(form.role()).name())) {
             throw new BizException("不能取消自己的管理员角色");
         }
         user.setRealName(form.realName().trim());
@@ -105,11 +109,13 @@ public class UserService {
             throw new BizException("不能删除当前登录账号");
         }
         SysUser user = require(id);
-        Long adminCount = userMapper.selectCount(Wrappers.<SysUser>lambdaQuery()
-                .eq(SysUser::getRole, Enums.Role.ADMIN.name())
-                .eq(SysUser::getStatus, "ACTIVE"));
-        if (Enums.Role.ADMIN.name().equals(user.getRole()) && adminCount <= 1) {
-            throw new BizException("系统至少需要保留一个启用状态的管理员");
+        if (isAdmin(user)) {
+            Long adminCount = userMapper.selectCount(Wrappers.<SysUser>lambdaQuery()
+                    .eq(SysUser::getRole, Enums.Role.ADMIN.name())
+                    .eq(SysUser::getStatus, Statuses.ACTIVE));
+            if (adminCount <= 1) {
+                throw new BizException("系统至少需要保留一个启用状态的管理员");
+            }
         }
         Long uploads = resourceMapper.selectCount(Wrappers.<Resource>lambdaQuery()
                 .eq(Resource::getUploaderId, id));
@@ -125,16 +131,17 @@ public class UserService {
     // ---------- 个人中心 ----------
 
     public Map<String, Object> summary(LoginUser user) {
+        Long userId = user.id();
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("user", require(user.id()));
+        data.put("user", require(userId));
         data.put("favoriteCount", favoriteMapper.selectCount(Wrappers.<Favorite>lambdaQuery()
-                .eq(Favorite::getUserId, user.id())));
+                .eq(Favorite::getUserId, userId)));
         data.put("linkFavoriteCount", linkFavoriteMapper.selectCount(Wrappers.<LinkFavorite>lambdaQuery()
-                .eq(LinkFavorite::getUserId, user.id())));
+                .eq(LinkFavorite::getUserId, userId)));
         data.put("uploadCount", resourceMapper.selectCount(Wrappers.<Resource>lambdaQuery()
-                .eq(Resource::getUploaderId, user.id())));
+                .eq(Resource::getUploaderId, userId)));
         data.put("behaviorCount", behaviorMapper.selectCount(Wrappers.<UserBehavior>lambdaQuery()
-                .eq(UserBehavior::getUserId, user.id())));
+                .eq(UserBehavior::getUserId, userId)));
         return data;
     }
 
@@ -163,19 +170,15 @@ public class UserService {
         if (favorites.isEmpty()) {
             return List.of();
         }
-        Map<Long, Resource> resources = resourceMapper.selectBatchIds(
-                        favorites.stream().map(Favorite::getResourceId).toList())
-                .stream().collect(Collectors.toMap(Resource::getId, Function.identity()));
-        List<Map<String, Object>> rows = new ArrayList<>();
+        Map<Long, Resource> resources = resourcesById(
+                favorites.stream().map(Favorite::getResourceId).toList());
+        List<Map<String, Object>> rows = new ArrayList<>(favorites.size());
         for (Favorite favorite : favorites) {
             Resource resource = resources.get(favorite.getResourceId());
             if (resource == null) {
                 continue;
             }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("resource", resource);
-            row.put("favoritedAt", favorite.getCreatedAt());
-            rows.add(row);
+            rows.add(pair("resource", resource, favorite.getCreatedAt()));
         }
         return rows;
     }
@@ -187,19 +190,14 @@ public class UserService {
         if (favorites.isEmpty()) {
             return List.of();
         }
-        Map<Long, ExternalLink> links = linkMapper.selectBatchIds(
-                        favorites.stream().map(LinkFavorite::getLinkId).toList())
-                .stream().collect(Collectors.toMap(ExternalLink::getId, Function.identity()));
-        List<Map<String, Object>> rows = new ArrayList<>();
+        Map<Long, ExternalLink> links = linksById(favorites.stream().map(LinkFavorite::getLinkId).toList());
+        List<Map<String, Object>> rows = new ArrayList<>(favorites.size());
         for (LinkFavorite favorite : favorites) {
             ExternalLink link = links.get(favorite.getLinkId());
             if (link == null) {
                 continue;
             }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("link", link);
-            row.put("favoritedAt", favorite.getCreatedAt());
-            rows.add(row);
+            rows.add(pair("link", link, favorite.getCreatedAt()));
         }
         return rows;
     }
@@ -211,17 +209,20 @@ public class UserService {
     }
 
     public List<Map<String, Object>> history(Long userId, int limit) {
+        int size = Math.min(MAX_HISTORY_LIMIT, Math.max(1, limit));
         List<UserBehavior> behaviors = behaviorMapper.selectList(Wrappers.<UserBehavior>lambdaQuery()
                 .eq(UserBehavior::getUserId, userId)
                 .orderByDesc(UserBehavior::getCreatedAt)
-                .last("LIMIT " + Math.min(100, Math.max(1, limit))));
+                .last("LIMIT " + size));
         if (behaviors.isEmpty()) {
             return List.of();
         }
-        Map<Long, Resource> resources = resourceMapper.selectBatchIds(
-                        behaviors.stream().map(UserBehavior::getResourceId).distinct().toList())
-                .stream().collect(Collectors.toMap(Resource::getId, Function.identity()));
-        List<Map<String, Object>> rows = new ArrayList<>();
+        Map<Long, Resource> resources = resourcesById(behaviors.stream()
+                .map(UserBehavior::getResourceId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList());
+        List<Map<String, Object>> rows = new ArrayList<>(behaviors.size());
         for (UserBehavior behavior : behaviors) {
             Resource resource = resources.get(behavior.getResourceId());
             if (resource == null) {
@@ -244,6 +245,33 @@ public class UserService {
         return user;
     }
 
+    // ---------- 内部方法 ----------
+
+    /** 一次批量取资源并按 id 建索引，避免逐条查询 */
+    private Map<Long, Resource> resourcesById(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        return resourceMapper.selectBatchIds(ids).stream()
+                .collect(Collectors.toMap(Resource::getId, resource -> resource, (first, second) -> first));
+    }
+
+    private Map<Long, ExternalLink> linksById(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        return linkMapper.selectBatchIds(ids).stream()
+                .collect(Collectors.toMap(ExternalLink::getId, link -> link, (first, second) -> first));
+    }
+
+    /** 收藏列表行：{ 关联对象, 收藏时间 } */
+    private Map<String, Object> pair(String key, Object value, Object favoritedAt) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put(key, value);
+        row.put("favoritedAt", favoritedAt);
+        return row;
+    }
+
     private Enums.Role parseRole(String role) {
         Enums.Role parsed = Enums.parse(Enums.Role.class, role, null);
         if (parsed == null) {
@@ -253,14 +281,18 @@ public class UserService {
     }
 
     private String normalizeStatus(String status) {
-        String value = StringUtils.hasText(status) ? upper(status) : "ACTIVE";
-        if (!"ACTIVE".equals(value) && !"DISABLED".equals(value)) {
+        String value = StringUtils.hasText(status) ? TextUtils.upper(status) : Statuses.ACTIVE;
+        if (!Statuses.ACTIVE.equals(value) && !Statuses.DISABLED.equals(value)) {
             throw new BizException("状态必须是 ACTIVE 或 DISABLED");
         }
         return value;
     }
 
-    private String upper(String value) {
-        return value == null ? null : value.trim().toUpperCase(Locale.ROOT);
+    private boolean isAdmin(SysUser user) {
+        return isAdmin(user.getRole());
+    }
+
+    private boolean isAdmin(String role) {
+        return Enums.Role.ADMIN.name().equals(role);
     }
 }

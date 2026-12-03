@@ -242,53 +242,26 @@ async function loadSummary() {
   }
 }
 
+/** 各 Tab 的数据源配置：地址、目标列表、loading 标记与额外参数集中声明 */
+const TAB_SOURCES = {
+  resources: { url: '/me/favorites/resources', target: favoriteResources, loadingKey: 'resources' },
+  links: { url: '/me/favorites/links', target: favoriteLinks, loadingKey: 'links' },
+  uploads: { url: '/me/uploads', target: uploads, loadingKey: 'uploads' },
+  history: { url: '/me/history', target: history, loadingKey: 'history', params: { limit: 30 } }
+}
+
 async function loadTab(tab) {
-  if (tab === 'resources') {
-    loading.resources = true
-    try {
-      favoriteResources.value = (await http.get('/me/favorites/resources')) || []
-    } catch (e) {
-      favoriteResources.value = []
-      ElMessage.error(e.message)
-    } finally {
-      loading.resources = false
-    }
-    return
-  }
-  if (tab === 'links') {
-    loading.links = true
-    try {
-      favoriteLinks.value = (await http.get('/me/favorites/links')) || []
-    } catch (e) {
-      favoriteLinks.value = []
-      ElMessage.error(e.message)
-    } finally {
-      loading.links = false
-    }
-    return
-  }
-  if (tab === 'uploads') {
-    loading.uploads = true
-    try {
-      uploads.value = (await http.get('/me/uploads')) || []
-    } catch (e) {
-      uploads.value = []
-      ElMessage.error(e.message)
-    } finally {
-      loading.uploads = false
-    }
-    return
-  }
-  if (tab === 'history') {
-    loading.history = true
-    try {
-      history.value = (await http.get('/me/history', { params: { limit: 30 } })) || []
-    } catch (e) {
-      history.value = []
-      ElMessage.error(e.message)
-    } finally {
-      loading.history = false
-    }
+  const source = TAB_SOURCES[tab]
+  if (!source) return
+  loading[source.loadingKey] = true
+  try {
+    const config = source.params ? { params: source.params } : undefined
+    source.target.value = (await http.get(source.url, config)) || []
+  } catch (e) {
+    source.target.value = []
+    ElMessage.error(e.message)
+  } finally {
+    loading[source.loadingKey] = false
   }
 }
 

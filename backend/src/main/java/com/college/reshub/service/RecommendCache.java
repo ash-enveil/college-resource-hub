@@ -18,48 +18,57 @@ import java.util.Optional;
 @Component
 public class RecommendCache {
 
+    private static final int HOT_CACHE_SIZE = 32;
+    private static final int USER_CACHE_SIZE = 2000;
+
     private final Cache<String, List<Resource>> hotCache;
     private final Cache<String, List<Resource>> userCache;
 
     public RecommendCache(AppProperties properties) {
         this.hotCache = Caffeine.newBuilder()
                 .expireAfterWrite(Duration.ofSeconds(Math.max(1, properties.getCache().getHotSeconds())))
-                .maximumSize(32)
+                .maximumSize(HOT_CACHE_SIZE)
                 .build();
         this.userCache = Caffeine.newBuilder()
                 .expireAfterWrite(Duration.ofSeconds(Math.max(1, properties.getCache().getRecommendSeconds())))
-                .maximumSize(2000)
+                .maximumSize(USER_CACHE_SIZE)
                 .build();
     }
 
     public Optional<List<Resource>> hot(int size) {
-        return Optional.ofNullable(hotCache.getIfPresent("hot:" + size));
+        return Optional.ofNullable(hotCache.getIfPresent(hotKey(size)));
     }
 
     public void putHot(int size, List<Resource> resources) {
-        hotCache.put("hot:" + size, resources);
+        hotCache.put(hotKey(size), resources);
     }
 
     public Optional<List<Resource>> user(Long userId, int size) {
-        return Optional.ofNullable(userCache.getIfPresent(userId + ":" + size));
+        return Optional.ofNullable(userCache.getIfPresent(userKey(userId, size)));
     }
 
     public void putUser(Long userId, int size, List<Resource> resources) {
-        userCache.put(userId + ":" + size, resources);
+        userCache.put(userKey(userId, size), resources);
     }
 
+    /**
+     * 用户新增/取消行为后失效其全部推荐缓存，并清空热门榜（热度排序已变化）。
+     */
     public void evictUser(Long userId) {
         String prefix = userId + ":";
-        for (String key : userCache.asMap().keySet()) {
-            if (key.startsWith(prefix)) {
-                userCache.invalidate(key);
-            }
-        }
-        // 行为变化会影响热门榜排序，直接整体失效更简单可靠
+        userCache.asMap().keySet().removeIf(key -> key.startsWith(prefix));
         hotCache.invalidateAll();
     }
 
     public String stats() {
         return "hot=" + hotCache.estimatedSize() + ", user=" + userCache.estimatedSize();
+    }
+
+    private String hotKey(int size) {
+        return "hot:" + size;
+    }
+
+    private String userKey(Long userId, int size) {
+        return userId + ":" + size;
     }
 }

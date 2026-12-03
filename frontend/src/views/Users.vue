@@ -115,7 +115,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api/http'
 import { ROLES, USER_STATUS, roleLabel, roleTag, userStatusLabel, userStatusTag } from '../utils/dict'
@@ -137,9 +137,12 @@ const resetVisible = ref(false)
 const resetTarget = ref(null)
 const resetPassword = ref('')
 
+// 专业列表在表格中按行查询，预先建索引避免每行线性查找
+const specialtyNameMap = computed(() => new Map(specialties.value.map((item) => [item.id, item.name])))
+
 function specialtyName(id) {
-  const hit = specialties.value.find((item) => item.id === id)
-  return hit ? hit.name : '—'
+  const name = specialtyNameMap.value.get(id)
+  return name === undefined ? '—' : name
 }
 
 async function load() {

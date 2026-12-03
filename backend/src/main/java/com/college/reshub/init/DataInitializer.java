@@ -128,7 +128,7 @@ public class DataInitializer implements CommandLineRunner {
         link("蓝桥杯官方练习系统", "https://www.lanqiao.cn/", "蓝桥杯,刷题", admin.getId());
 
         log.info("演示数据初始化完成：admin/teacher/teacher2/student/student2/student3/student4，初始密码见 SEED_PASSWORD");
-        if ("123456".equals(password)) {
+        if ("123456".equals(properties.getSeed().getPassword())) {
             log.warn("当前使用默认演示密码 123456，正式部署前请通过 SEED_PASSWORD 环境变量修改");
         }
     }

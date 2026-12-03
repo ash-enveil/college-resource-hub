@@ -151,7 +151,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../api/http'
@@ -190,14 +190,18 @@ const query = reactive({
   size: 12
 })
 
+// 课程/竞赛分类在一次渲染中会被反复查询，预先建 id → name 索引，避免逐格线性查找
+const courseNameMap = computed(() => new Map(courses.value.map((item) => [item.id, item.name])))
+const competitionNameMap = computed(() => new Map(competitions.value.map((item) => [item.id, item.name])))
+
 function courseName(id) {
-  const hit = courses.value.find((item) => item.id === id)
-  return hit ? hit.name : '—'
+  const name = courseNameMap.value.get(id)
+  return name === undefined ? '—' : name
 }
 
 function competitionName(id) {
-  const hit = competitions.value.find((item) => item.id === id)
-  return hit ? hit.name : '—'
+  const name = competitionNameMap.value.get(id)
+  return name === undefined ? '—' : name
 }
 
 function canDownload(row) {
@@ -212,16 +216,21 @@ function loadFavoriteIds() {
     .catch(() => {})
 }
 
+/** 组装检索条件：空值不下发，避免后端把空串当成筛选值 */
+function buildParams() {
+  const params = { ...query }
+  Object.keys(params).forEach((key) => {
+    if (params[key] === '' || params[key] === null || params[key] === undefined) {
+      delete params[key]
+    }
+  })
+  return params
+}
+
 async function load() {
   loading.value = true
   try {
-    const params = { ...query }
-    if (!params.type) delete params.type
-    if (!params.category) delete params.category
-    if (!params.courseId) delete params.courseId
-    if (!params.competitionCategoryId) delete params.competitionCategoryId
-    if (!params.keyword) delete params.keyword
-    const data = await http.get('/resources', { params })
+    const data = await http.get('/resources', { params: buildParams() })
     rows.value = data.records || []
     total.value = data.total || 0
   } catch (e) {

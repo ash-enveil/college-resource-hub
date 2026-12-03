@@ -1,6 +1,7 @@
 package com.college.reshub.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.college.reshub.common.Statuses;
 import com.college.reshub.config.AppProperties;
 import com.college.reshub.entity.Resource;
 import com.college.reshub.mapper.ResourceMapper;
@@ -25,6 +26,8 @@ import java.util.Objects;
 @Slf4j
 @Service
 public class RecommendService {
+
+    private static final int MAX_TOP_N = 50;
 
     private final ResourceMapper resourceMapper;
     private final ResourceService resourceService;
@@ -51,7 +54,7 @@ public class RecommendService {
     public RecommendResult recommend(LoginUser user, Integer topN) {
         long start = System.currentTimeMillis();
         int size = topN == null ? properties.getRecommend().getTopN()
-                : Math.min(50, Math.max(1, topN));
+                : Math.min(MAX_TOP_N, Math.max(1, topN));
 
         if (resourceService.countBehaviors(user.id()) == 0) {
             return new RecommendResult(hot(size), "cold-start-hot", elapsed(start), Map.of());
@@ -89,11 +92,16 @@ public class RecommendService {
         });
     }
 
+    /**
+     * 按推荐服务返回的顺序回填资源实体，并过滤掉已下架/未通过审核的条目。
+     */
     private List<Resource> mapResources(RecommendResponse response) {
-        if (response == null || response.items() == null || response.items().isEmpty()) {
+        List<RecommendResponse.Item> items = response == null ? null : response.items();
+        if (items == null || items.isEmpty()) {
             return List.of();
         }
-        List<Long> ids = response.items().stream()
+        List<Long> ids = items.stream()
+                .filter(Objects::nonNull)
                 .map(RecommendResponse.Item::resourceId)
                 .filter(Objects::nonNull)
                 .distinct()
@@ -101,16 +109,16 @@ public class RecommendService {
         if (ids.isEmpty()) {
             return List.of();
         }
-        Map<Long, Integer> order = new HashMap<>();
+        Map<Long, Integer> order = new HashMap<>(ids.size() * 2);
         for (int i = 0; i < ids.size(); i++) {
             order.put(ids.get(i), i);
         }
         List<Resource> found = resourceMapper.selectList(Wrappers.<Resource>lambdaQuery()
                 .in(Resource::getId, ids)
-                .eq(Resource::getAuditStatus, "APPROVED")
-                .eq(Resource::getShelfStatus, "ON"));
+                .eq(Resource::getAuditStatus, Statuses.APPROVED)
+                .eq(Resource::getShelfStatus, Statuses.SHELF_ON));
         List<Resource> ordered = new ArrayList<>(found);
-        ordered.sort(Comparator.comparingInt(r -> order.getOrDefault(r.getId(), Integer.MAX_VALUE)));
+        ordered.sort(Comparator.comparingInt(resource -> order.getOrDefault(resource.getId(), Integer.MAX_VALUE)));
         return ordered;
     }
 
@@ -120,7 +128,7 @@ public class RecommendService {
             return scores;
         }
         for (RecommendResponse.Item item : response.items()) {
-            if (item.resourceId() != null && item.score() != null) {
+            if (item != null && item.resourceId() != null && item.score() != null) {
                 scores.put(item.resourceId(), item.score());
             }
         }

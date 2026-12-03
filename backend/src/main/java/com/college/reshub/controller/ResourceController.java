@@ -63,8 +63,8 @@ public class ResourceController {
                                           @RequestParam(defaultValue = "12") long size) {
         LoginUser user = UserContext.require();
         boolean admin = Enums.Role.ADMIN.name().equals(user.role());
-        ResourceQuery query = new ResourceQuery(type, category, courseId, chapterId, competitionCategoryId,
-                keyword, null, null, null, page, size);
+        ResourceQuery query = ResourceQuery.forMember(type, category, courseId, chapterId,
+                competitionCategoryId, keyword, page, size);
         return ApiResult.ok(resourceService.search(query, !admin));
     }
 

@@ -32,14 +32,13 @@ public class LocalStorageService implements StorageService {
         String originalName = StringUtils.cleanPath(
                 file.getOriginalFilename() == null ? "file" : file.getOriginalFilename());
         String ext = extension(originalName);
-        List<String> allowed = properties.getStorage().getAllowedExtensions();
-        if (allowed == null || !allowed.contains(ext)) {
+        if (!isAllowedExtension(ext)) {
             throw new BizException("不支持的文件类型: " + (ext.isEmpty() ? "未知" : ext));
         }
         try {
             Path root = root();
-            String month = YearMonth.now().toString();
-            Path dir = root.resolve(prefix.toLowerCase(Locale.ROOT)).resolve(month);
+            String typeDir = prefix.toLowerCase(Locale.ROOT);
+            Path dir = root.resolve(typeDir).resolve(YearMonth.now().toString());
             Files.createDirectories(dir);
             String storedName = UUID.randomUUID().toString().replace("-", "") + "." + ext;
             Path target = dir.resolve(storedName).normalize();
@@ -47,8 +46,7 @@ public class LocalStorageService implements StorageService {
                 throw new BizException("非法文件名");
             }
             file.transferTo(target);
-            String relative = prefix.toLowerCase(Locale.ROOT) + "/" + month + "/" + storedName;
-            return new StoredFile(originalName, relative, file.getSize());
+            return new StoredFile(originalName, typeDir + "/" + dir.getFileName() + "/" + storedName, file.getSize());
         } catch (IOException e) {
             throw new BizException(500, "文件保存失败: " + e.getMessage());
         }
@@ -56,9 +54,8 @@ public class LocalStorageService implements StorageService {
 
     @Override
     public Path resolve(String relativePath) {
-        Path root = root();
-        Path file = root.resolve(relativePath).normalize();
-        if (!file.startsWith(root) || !Files.exists(file)) {
+        Path file = resolveWithinRoot(relativePath);
+        if (file == null || !Files.exists(file)) {
             throw BizException.notFound("资源文件不存在");
         }
         return file;
@@ -70,9 +67,8 @@ public class LocalStorageService implements StorageService {
             return;
         }
         try {
-            Path root = root();
-            Path file = root.resolve(relativePath).normalize();
-            if (file.startsWith(root)) {
+            Path file = resolveWithinRoot(relativePath);
+            if (file != null) {
                 Files.deleteIfExists(file);
             }
         } catch (IOException e) {
@@ -80,8 +76,29 @@ public class LocalStorageService implements StorageService {
         }
     }
 
+    /**
+     * 相对路径转绝对路径，并确保仍在存储根目录内；越界或空路径返回 null。
+     */
+    private Path resolveWithinRoot(String relativePath) {
+        if (!StringUtils.hasText(relativePath)) {
+            return null;
+        }
+        Path root = root();
+        Path file = root.resolve(relativePath).normalize();
+        return file.startsWith(root) ? file : null;
+    }
+
     private Path root() {
         return Paths.get(properties.getStorage().getRoot()).toAbsolutePath().normalize();
+    }
+
+    private boolean isAllowedExtension(String ext) {
+        List<String> allowed = properties.getStorage().getAllowedExtensions();
+        if (allowed == null) {
+            return false;
+        }
+        // 配置项大小写不敏感，避免运维把 PDF 写成 pdf 之外的写法时被误判
+        return allowed.stream().anyMatch(item -> item != null && item.trim().equalsIgnoreCase(ext));
     }
 
     private String extension(String filename) {

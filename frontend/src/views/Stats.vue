@@ -310,11 +310,13 @@ function goDetail(id) {
   router.push(`/resources/${id}`)
 }
 
+/** 当前已创建的图表实例，统一处理尺寸变化与销毁 */
+function activeCharts() {
+  return [trendChart, behaviorChart, courseChart, competitionChart].filter(Boolean)
+}
+
 function resize() {
-  trendChart?.resize()
-  behaviorChart?.resize()
-  courseChart?.resize()
-  competitionChart?.resize()
+  activeCharts().forEach((chart) => chart.resize())
 }
 
 onMounted(() => {
@@ -324,10 +326,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
-  trendChart?.dispose()
-  behaviorChart?.dispose()
-  courseChart?.dispose()
-  competitionChart?.dispose()
+  activeCharts().forEach((chart) => chart.dispose())
   trendChart = null
   behaviorChart = null
   courseChart = null

@@ -2,6 +2,7 @@ package com.college.reshub.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.college.reshub.common.BizException;
+import com.college.reshub.common.Statuses;
 import com.college.reshub.dto.CatalogForms;
 import com.college.reshub.entity.Chapter;
 import com.college.reshub.entity.CompetitionCategory;
@@ -18,12 +19,14 @@ import com.college.reshub.mapper.SpecialtyMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 学院课程信息管理：专业方向、课程、章节、学期开课数据。
@@ -31,6 +34,9 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class CatalogService {
+
+    private static final String DEFAULT_OFFERING_STATUS = "OPEN";
+    private static final int DEFAULT_SORT_NO = 1;
 
     private final SpecialtyMapper specialtyMapper;
     private final CourseMapper courseMapper;
@@ -47,9 +53,6 @@ public class CatalogService {
 
     public Specialty saveSpecialty(CatalogForms.SpecialtyForm form, Long id) {
         Specialty specialty = id == null ? new Specialty() : requireSpecialty(id);
-        if (id != null && specialty == null) {
-            throw BizException.notFound("专业不存在");
-        }
         specialty.setName(form.name().trim());
         specialty.setCode(form.code());
         specialty.setDescription(form.description());
@@ -80,7 +83,7 @@ public class CatalogService {
     }
 
     public Course saveCourse(CatalogForms.CourseForm form, Long id) {
-        if (requireSpecialty(form.specialtyId()) == null) {
+        if (findSpecialty(form.specialtyId()) == null) {
             throw new BizException("所属专业不存在");
         }
         Course course = id == null ? new Course() : courseMapper.selectById(id);
@@ -130,7 +133,7 @@ public class CatalogService {
         }
         chapter.setCourseId(form.courseId());
         chapter.setTitle(form.title().trim());
-        chapter.setSortNo(form.sortNo() == null ? 1 : form.sortNo());
+        chapter.setSortNo(form.sortNo() == null ? DEFAULT_SORT_NO : form.sortNo());
         chapter.setDescription(form.description());
         if (id == null) {
             chapter.setCreatedAt(LocalDateTime.now());
@@ -162,30 +165,28 @@ public class CatalogService {
         List<Chapter> chapters = listChapters(courseId);
         List<Resource> resources = resourceMapper.selectList(Wrappers.<Resource>lambdaQuery()
                 .eq(Resource::getCourseId, courseId)
-                .eq(Resource::getAuditStatus, "APPROVED")
-                .eq(Resource::getShelfStatus, "ON")
+                .eq(Resource::getAuditStatus, Statuses.APPROVED)
+                .eq(Resource::getShelfStatus, Statuses.SHELF_ON)
                 .orderByDesc(Resource::getCreatedAt));
-        Map<Long, List<Resource>> grouped = resources.stream()
-                .filter(r -> r.getChapterId() != null)
-                .collect(java.util.stream.Collectors.groupingBy(Resource::getChapterId));
 
-        List<Map<String, Object>> nodes = new ArrayList<>();
+        Map<Long, List<Resource>> grouped = resources.stream()
+                .filter(resource -> resource.getChapterId() != null)
+                .collect(Collectors.groupingBy(Resource::getChapterId));
+
+        List<Map<String, Object>> nodes = new ArrayList<>(chapters.size());
         int covered = 0;
+        int withoutChapter = 0;
+        for (Resource resource : resources) {
+            if (resource.getChapterId() == null) {
+                withoutChapter++;
+            }
+        }
         for (Chapter chapter : chapters) {
             List<Resource> items = grouped.getOrDefault(chapter.getId(), List.of());
-            boolean hasResource = !items.isEmpty();
-            if (hasResource) {
+            if (!items.isEmpty()) {
                 covered++;
             }
-            Map<String, Object> node = new LinkedHashMap<>();
-            node.put("chapterId", chapter.getId());
-            node.put("title", chapter.getTitle());
-            node.put("sortNo", chapter.getSortNo());
-            node.put("description", chapter.getDescription());
-            node.put("resourceCount", items.size());
-            node.put("covered", hasResource);
-            node.put("resources", items);
-            nodes.add(node);
+            nodes.add(chapterNode(chapter, items));
         }
 
         Map<String, Object> data = new LinkedHashMap<>();
@@ -194,16 +195,28 @@ public class CatalogService {
         data.put("coveredChapterCount", covered);
         data.put("coverageRate", chapters.isEmpty() ? 0 : Math.round(covered * 1000.0 / chapters.size()) / 10.0);
         data.put("uncoveredChapterCount", chapters.size() - covered);
-        data.put("resourcesWithoutChapter", resources.stream().filter(r -> r.getChapterId() == null).count());
+        data.put("resourcesWithoutChapter", (long) withoutChapter);
         data.put("nodes", nodes);
         return data;
+    }
+
+    private Map<String, Object> chapterNode(Chapter chapter, List<Resource> items) {
+        Map<String, Object> node = new LinkedHashMap<>();
+        node.put("chapterId", chapter.getId());
+        node.put("title", chapter.getTitle());
+        node.put("sortNo", chapter.getSortNo());
+        node.put("description", chapter.getDescription());
+        node.put("resourceCount", items.size());
+        node.put("covered", !items.isEmpty());
+        node.put("resources", items);
+        return node;
     }
 
     // ---------- 学期开课 ----------
 
     public List<CourseOffering> listOfferings(String semester, Long courseId) {
         return offeringMapper.selectList(Wrappers.<CourseOffering>lambdaQuery()
-                .eq(semester != null && !semester.isBlank(), CourseOffering::getSemester, semester)
+                .eq(StringUtils.hasText(semester), CourseOffering::getSemester, semester)
                 .eq(courseId != null, CourseOffering::getCourseId, courseId)
                 .orderByDesc(CourseOffering::getSemester));
     }
@@ -220,7 +233,7 @@ public class CatalogService {
         offering.setSemester(form.semester().trim());
         offering.setClassName(form.className());
         offering.setTeacherId(form.teacherId());
-        offering.setStatus(form.status() == null || form.status().isBlank() ? "OPEN" : form.status());
+        offering.setStatus(StringUtils.hasText(form.status()) ? form.status() : DEFAULT_OFFERING_STATUS);
         if (id == null) {
             offering.setCreatedAt(LocalDateTime.now());
             offeringMapper.insert(offering);
@@ -270,7 +283,21 @@ public class CatalogService {
         competitionMapper.deleteById(id);
     }
 
+    /**
+     * 按 id 查专业，不存在返回 null；用于“新增/编辑课程”的前置校验。
+     */
+    private Specialty findSpecialty(Long specialtyId) {
+        return specialtyId == null ? null : specialtyMapper.selectById(specialtyId);
+    }
+
+    /**
+     * 按 id 取专业，不存在直接抛业务异常（编辑场景）。
+     */
     private Specialty requireSpecialty(Long id) {
-        return id == null ? null : specialtyMapper.selectById(id);
+        Specialty specialty = specialtyMapper.selectById(id);
+        if (specialty == null) {
+            throw BizException.notFound("专业不存在");
+        }
+        return specialty;
     }
 }

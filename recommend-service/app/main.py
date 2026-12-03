@@ -1,3 +1,8 @@
+"""推荐服务 HTTP 入口：/health、/stats、/recommend、/similar、/popular。
+
+设计约定：任何内部异常都以 503 返回，让 Java 端感知并降级到热门榜单，
+避免推荐服务故障影响主流程可用性。
+"""
 import logging
 import os
 
@@ -20,6 +25,11 @@ class RecommendRequest(BaseModel):
     top_n: int = Field(default=12, ge=1, le=100)
 
 
+def _unavailable(action: str, exc: Exception) -> HTTPException:
+    """统一构造 503 响应，保持 detail 文案格式不变。"""
+    return HTTPException(status_code=503, detail=f"{action} unavailable: {exc}")
+
+
 @app.get("/health")
 def health():
     try:
@@ -39,7 +49,7 @@ def stats():
         return cf.model_stats()
     except Exception as exc:  # noqa: BLE001
         logger.exception("stats failed")
-        raise HTTPException(status_code=503, detail=f"stats unavailable: {exc}") from exc
+        raise _unavailable("stats", exc) from exc
 
 
 @app.post("/recommend")
@@ -49,8 +59,7 @@ def recommend(request: RecommendRequest):
         items, source = cf.recommend_for_user(request.user_id, top_n)
     except Exception as exc:  # noqa: BLE001
         logger.exception("recommend failed user=%s", request.user_id)
-        # 让 Java 端感知到异常并降级到热门榜单
-        raise HTTPException(status_code=503, detail=f"recommend unavailable: {exc}") from exc
+        raise _unavailable("recommend", exc) from exc
     logger.info("recommend user=%s top_n=%s items=%s source=%s",
                 request.user_id, top_n, len(items), source)
     return {"items": items, "source": source}
@@ -62,7 +71,7 @@ def similar(item_id: int, topN: int = 10):
         return {"items": cf.similar_items(item_id, min(max(1, topN), config.MAX_TOP_N))}
     except Exception as exc:  # noqa: BLE001
         logger.exception("similar failed item=%s", item_id)
-        raise HTTPException(status_code=503, detail=f"similar unavailable: {exc}") from exc
+        raise _unavailable("similar", exc) from exc
 
 
 @app.get("/popular")
@@ -71,4 +80,4 @@ def popular(topN: int = 12):
         return {"items": cf.popular(min(max(1, topN), config.MAX_TOP_N))}
     except Exception as exc:  # noqa: BLE001
         logger.exception("popular failed")
-        raise HTTPException(status_code=503, detail=f"popular unavailable: {exc}") from exc
+        raise _unavailable("popular", exc) from exc

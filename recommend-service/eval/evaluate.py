@@ -28,6 +28,7 @@ def demo_rows(seed=42):
 
 
 def split_leave_one_out(matrix):
+    """留一法：每个用户最重的一条行为作为测试集，其余作为训练集。"""
     train, truth = defaultdict(dict), {}
     for user, items in matrix.items():
         if len(items) < config.MIN_BEHAVIORS + 1:
@@ -38,8 +39,10 @@ def split_leave_one_out(matrix):
     return train, truth
 
 
-def recommend(train, user, top_n):
-    similarities = cf.item_similarity(train)
+def recommend(train, user, top_n, similarities=None):
+    """按训练集给出 TopN；相似度矩阵可由调用方传入复用，避免逐个用户重复计算。"""
+    if similarities is None:
+        similarities = cf.item_similarity(train)
     scores = defaultdict(float)
     for seen, weight in train[user].items():
         for candidate, sim in similarities.get(seen, {}).items():
@@ -50,6 +53,7 @@ def recommend(train, user, top_n):
 
 
 def popular_baseline(train, top_n):
+    """热门基线：训练集内按行为权重累加排序。"""
     counter = Counter()
     for items in train.values():
         for item, weight in items.items():
@@ -63,14 +67,17 @@ def evaluate(rows, k=5):
     if not truth:
         return {"users": 0}
 
+    # 相似度矩阵与热门榜在整个评估过程中不变，循环外只算一次
+    similarities = cf.item_similarity(train)
+    pop_items = popular_baseline(train, k)
+
     hits_cf = 0
     hits_pop = 0
     recall_cf = 0.0
     recall_pop = 0.0
     recommended_cf = set()
     for user, held in truth.items():
-        cf_items = recommend(train, user, k)
-        pop_items = popular_baseline(train, k)
+        cf_items = recommend(train, user, k, similarities)
         recommended_cf.update(cf_items)
         if held in cf_items:
             hits_cf += 1
@@ -94,7 +101,7 @@ def evaluate(rows, k=5):
             "precision": round(hits_pop / (users * k), 4),
             "recall": round(recall_pop / users, 4),
             "hit_rate": round(hits_pop / users, 4),
-            "coverage": round(len(popular_baseline(train, k)) / catalog, 4) if catalog else 0,
+            "coverage": round(len(pop_items) / catalog, 4) if catalog else 0,
         },
     }
 

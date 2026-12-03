@@ -54,8 +54,7 @@ public class AdminController {
                                                @RequestParam(required = false) String keyword,
                                                @RequestParam(defaultValue = "1") long page,
                                                @RequestParam(defaultValue = "20") long size) {
-        ResourceQuery query = new ResourceQuery(type, null, null, null, null, keyword,
-                auditStatus, null, null, page, size);
+        ResourceQuery query = ResourceQuery.forAdmin(type, auditStatus, keyword, page, size);
         return ApiResult.ok(resourceService.search(query, false));
     }
 

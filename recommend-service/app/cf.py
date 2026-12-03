@@ -1,3 +1,11 @@
+"""Item-based 协同过滤：行为加权、余弦相似度、TTL 缓存。
+
+对外提供四类能力：
+- load_model：带 TTL 的模型加载（矩阵 + 物品相似度 + 统计）
+- recommend_for_user：按用户历史行为推荐未见过的资源
+- similar_items：给定资源的相似资源（用于详情页“相关推荐”）
+- popular：无历史行为时的热门兜底
+"""
 import math
 import threading
 import time
@@ -5,13 +13,14 @@ from collections import defaultdict
 
 from . import config
 
-# 物品相似度矩阵按 TTL 缓存：数据量不大时避免每次请求全量重算
+# 物品相似度矩阵按 TTL 缓存：数据量不大时避免每次请求全量重算。
+# 保持 dict 结构，测试与运维脚本会直接读取其中的 matrix/ts 字段。
 _cache = {"ts": 0.0, "matrix": None, "similarities": None, "stats": None}
 _lock = threading.Lock()
 
 
 def connect():
-    # 延迟导入：离线评估与单元测试不依赖 pymysql
+    """建立数据库连接；延迟导入 pymysql，离线评估与单元测试无需安装驱动。"""
     import pymysql
 
     return pymysql.connect(
@@ -41,53 +50,61 @@ def load_behaviors():
 
 
 def build_user_item_matrix(rows):
+    """行为表转 {user: {item: weight}}；下载/收藏/浏览按配置权重累加。"""
     matrix = defaultdict(dict)
     for row in rows:
-        user = row["user_id"]
-        item = row["resource_id"]
         weight = config.WEIGHTS.get(row["behavior_type"], 0)
         if weight <= 0:
             continue
+        user = row["user_id"]
+        item = row["resource_id"]
         matrix[user][item] = matrix[user].get(item, 0) + weight
     return matrix
 
 
 def item_similarity(matrix):
-    """item-based 余弦相似度，数据量小，直接两两计算。"""
+    """item-based 余弦相似度，数据量小，直接两两计算。
+
+    物品倒排表与用户集合只构建一次，避免每对物品重复 set 转换。
+    """
     item_users = defaultdict(dict)
     for user, items in matrix.items():
         for item, weight in items.items():
             item_users[item][user] = weight
 
+    item_list = list(item_users.keys())
+    user_sets = {item: set(users) for item, users in item_users.items()}
     norms = {item: math.sqrt(sum(w * w for w in users.values())) for item, users in item_users.items()}
+
     similarities = defaultdict(dict)
-    items = list(item_users.keys())
-    for i in range(len(items)):
-        for j in range(i + 1, len(items)):
-            a, b = items[i], items[j]
-            shared = set(item_users[a]) & set(item_users[b])
-            if not shared:
-                continue
-            dot = sum(item_users[a][u] * item_users[b][u] for u in shared)
-            denom = norms[a] * norms[b]
+    for i, item_a in enumerate(item_list):
+        norm_a = norms[item_a]
+        users_a = item_users[item_a]
+        for j in range(i + 1, len(item_list)):
+            item_b = item_list[j]
+            denom = norm_a * norms[item_b]
             if denom == 0:
                 continue
+            shared = user_sets[item_a] & user_sets[item_b]
+            if not shared:
+                continue
+            users_b = item_users[item_b]
+            dot = sum(users_a[user] * users_b[user] for user in shared)
             sim = dot / denom
             if sim > 0:
-                similarities[a][b] = sim
-                similarities[b][a] = sim
+                similarities[item_a][item_b] = sim
+                similarities[item_b][item_a] = sim
     return similarities
 
 
 def load_model():
-    """带 TTL 的模型缓存，返回 (matrix, similarities, stats)。"""
-    now = time.time()
-    if _cache["matrix"] is not None and now - _cache["ts"] < config.CACHE_TTL_SECONDS:
+    """带 TTL 的模型缓存，返回 (matrix, similarities, stats)。双重检查避免并发重复计算。"""
+    if _is_fresh(time.time()):
         return _cache["matrix"], _cache["similarities"], _cache["stats"]
 
     with _lock:
         now = time.time()
-        if _cache["matrix"] is not None and now - _cache["ts"] < config.CACHE_TTL_SECONDS:
+        if _is_fresh(now):
             return _cache["matrix"], _cache["similarities"], _cache["stats"]
 
         rows = load_behaviors()
@@ -106,12 +123,17 @@ def load_model():
         return matrix, similarities, stats
 
 
+def _is_fresh(now):
+    return _cache["matrix"] is not None and now - _cache["ts"] < config.CACHE_TTL_SECONDS
+
+
 def clear_cache():
     with _lock:
         _cache.update({"ts": 0.0, "matrix": None, "similarities": None, "stats": None})
 
 
 def recommend_for_user(user_id: int, top_n: int):
+    """给用户推荐未见过的资源；行为数不足时返回 cold，由 Java 端降级热门榜。"""
     matrix, similarities, _ = load_model()
     user_items = matrix.get(user_id, {})
 
@@ -125,7 +147,7 @@ def recommend_for_user(user_id: int, top_n: int):
                 continue
             scores[candidate] += sim * weight
 
-    ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:top_n]
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)[:top_n]
     max_score = ranked[0][1] if ranked else 0
     return [
         {"resource_id": item, "score": round(score / max_score, 4) if max_score else 0}
@@ -134,8 +156,9 @@ def recommend_for_user(user_id: int, top_n: int):
 
 
 def similar_items(item_id: int, top_n: int = 10):
+    """相似资源：直接取相似度矩阵中该物品的一行。"""
     _, similarities, _ = load_model()
-    ranked = sorted(similarities.get(item_id, {}).items(), key=lambda x: x[1], reverse=True)[:top_n]
+    ranked = sorted(similarities.get(item_id, {}).items(), key=lambda item: item[1], reverse=True)[:top_n]
     return [{"resource_id": item, "score": round(score, 4)} for item, score in ranked]
 
 

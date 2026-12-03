@@ -247,13 +247,18 @@ const hintForm = reactive({ title: '', tags: '', type: '' })
 const hintHits = ref([])
 const hintLoading = ref(false)
 
+/** 列表查询参数：页码与条数必传，筛选项为空时不下发 */
+function listParams(query, statusKey) {
+  const params = { page: query.page, size: query.size }
+  if (query[statusKey]) params[statusKey] = query[statusKey]
+  if (query.keyword) params.keyword = query.keyword
+  return params
+}
+
 async function loadResources() {
   loading.resources = true
   try {
-    const params = { page: resourceQuery.page, size: resourceQuery.size }
-    if (resourceQuery.auditStatus) params.auditStatus = resourceQuery.auditStatus
-    if (resourceQuery.keyword) params.keyword = resourceQuery.keyword
-    const data = await http.get('/admin/resources', { params })
+    const data = await http.get('/admin/resources', { params: listParams(resourceQuery, 'auditStatus') })
     resources.value = data.records || []
     resourceTotal.value = data.total || 0
   } catch (e) {
@@ -338,10 +343,7 @@ async function checkSimilar(row) {
 async function loadLinks() {
   loading.links = true
   try {
-    const params = { page: linkQuery.page, size: linkQuery.size }
-    if (linkQuery.status) params.status = linkQuery.status
-    if (linkQuery.keyword) params.keyword = linkQuery.keyword
-    const data = await http.get('/admin/links', { params })
+    const data = await http.get('/admin/links', { params: listParams(linkQuery, 'status') })
     links.value = data.records || []
     linkTotal.value = data.total || 0
   } catch (e) {

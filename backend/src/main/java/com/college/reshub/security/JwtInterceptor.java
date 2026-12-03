@@ -13,40 +13,40 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.util.Arrays;
 
+/**
+ * 登录态与角色校验：解析 Bearer Token 写入 UserContext，并按 @RequireRole 拦截越权请求。
+ */
 @Component
 @RequiredArgsConstructor
 public class JwtInterceptor implements HandlerInterceptor {
+
+    private static final String BEARER_PREFIX = "Bearer ";
+    private static final String AUTHORIZATION = "Authorization";
 
     private final JwtUtil jwtUtil;
     private final ObjectMapper objectMapper;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
-        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
-            return true;
-        }
-        if (!(handler instanceof HandlerMethod handlerMethod)) {
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod()) || !(handler instanceof HandlerMethod handlerMethod)) {
             return true;
         }
 
-        String header = request.getHeader("Authorization");
-        if (header == null || !header.startsWith("Bearer ")) {
+        String token = bearerToken(request);
+        if (token == null) {
             return reject(response, 401, "未登录或登录已过期");
         }
 
         LoginUser user;
         try {
-            user = jwtUtil.parse(header.substring(7));
+            user = jwtUtil.parse(token);
         } catch (BizException e) {
             return reject(response, e.getCode(), e.getMessage());
         }
         UserContext.set(user);
 
-        RequireRole require = handlerMethod.getMethodAnnotation(RequireRole.class);
-        if (require == null) {
-            require = handlerMethod.getBeanType().getAnnotation(RequireRole.class);
-        }
-        if (require != null && Arrays.stream(require.value()).noneMatch(role -> role.equalsIgnoreCase(user.role()))) {
+        RequireRole require = requireRole(handlerMethod);
+        if (require != null && !hasAnyRole(require.value(), user.role())) {
             return reject(response, 403, "当前角色无此操作权限");
         }
         return true;
@@ -55,6 +55,24 @@ public class JwtInterceptor implements HandlerInterceptor {
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
         UserContext.clear();
+    }
+
+    /** 方法上的注解优先于类上的注解 */
+    private RequireRole requireRole(HandlerMethod handlerMethod) {
+        RequireRole require = handlerMethod.getMethodAnnotation(RequireRole.class);
+        return require != null ? require : handlerMethod.getBeanType().getAnnotation(RequireRole.class);
+    }
+
+    private boolean hasAnyRole(String[] allowed, String actualRole) {
+        return Arrays.stream(allowed).anyMatch(role -> role.equalsIgnoreCase(actualRole));
+    }
+
+    private String bearerToken(HttpServletRequest request) {
+        String header = request.getHeader(AUTHORIZATION);
+        if (header == null || !header.startsWith(BEARER_PREFIX)) {
+            return null;
+        }
+        return header.substring(BEARER_PREFIX.length());
     }
 
     private boolean reject(HttpServletResponse response, int code, String message) throws Exception {
