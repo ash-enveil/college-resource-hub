@@ -102,17 +102,22 @@
 | PT-06 | 相似物品不含自身 | `similar_items(1,5)` | 非空且不含 1 | 一致 | 通过 |
 | PT-07 | 模型统计结构 | `model_stats()` | `users=3, items=3, behaviors=6` | 一致 | 通过 |
 
+离线效果评估（`eval/evaluate.py`，留一法）：
+
+执行命令：`cd recommend-service && python3 -m eval.evaluate --k 5`
+执行结果：6 个有效用户；item-CF `Precision@5=0.0333`、`Recall@5=0.1667`、`HitRate=0.1667`、`Coverage=0.6923`；热门基线 `Precision@5=0.0333`、`Recall@5=0.1667`、`HitRate=0.1667`、`Coverage=0.3846`。说明在小样本下命中率持平，但 CF 的推荐覆盖面明显更高，可作为“避免热门垄断”的量化依据；真实数据接入 MySQL 后可执行 `--db` 重新评估。
+
 ### 3.4 前端构建验证
 
-执行命令：`cd frontend && npm run build`
-执行结果：**构建成功，`✓ built in 5.70s`**，产出 `dist/` 下 11 条业务路由对应 chunk（含 `CompetitionZone`、`CourseMap`、`Links`、`Favorites`、`Catalog`、`Users`）。
+执行命令：`cd frontend && npm ci && npm run build`
+执行结果：**构建成功，`✓ built in 4.39s`**，产出 `dist/` 下 11 条业务路由对应 chunk（含 `CompetitionZone`、`CourseMap`、`Links`、`Favorites`、`Catalog`、`Users`）。
 
 | 检查项 | 结果 | 说明 |
 | --- | --- | --- |
 | 路由组件可解析 | 通过 | 11 个页面文件均存在，无 `Failed to resolve import` |
-| 依赖版本一致 | 通过 | `package.json` 锁定 Vue 3 / Element Plus / ECharts / Axios |
-| 产物体积 | 通过（有提示） | `element` 948.86KB、`echarts` 1,036.31KB，触发 Rollup「chunk > 800KB」提示；属体积优化项，不影响功能 |
-| 构建耗时 | 5.70s | Apple Silicon 本机 |
+| 依赖版本一致 | 通过 | `npm ci` 按 `package-lock.json` 安装成功 |
+| 产物体积 | 通过 | 已按 vue/element/echarts/axios 拆分 vendor chunk，无构建告警 |
+| 构建耗时 | 4.39s | Apple Silicon 本机 |
 
 ### 3.5 覆盖率与需求对应
 
