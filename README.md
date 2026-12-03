@@ -50,7 +50,7 @@ flowchart LR
 ```text
 backend/                                  Spring Boot 3.3 + MyBatis-Plus
   src/main/java/com/college/reshub/
-    common/                               统一返回 ApiResult、BizException、全局异常、Enums
+    common/                               统一返回 ApiResult、BizException、全局异常、Enums、TextUtils、Statuses
     config/                               WebMvc/CORS、MyBatis-Plus 分页、AppProperties、OpenAPI、TraceIdFilter
     security/                             JwtUtil、JwtInterceptor、@RequireRole、UserContext、LoginUser
     dto/                                  CatalogForms、ResourceUpdateForm、LinkForm、AuditForm、UserForms
@@ -85,7 +85,7 @@ frontend/                                 Vue 3 + Vite + Element Plus + ECharts
                                           CompetitionZone、CourseMap、Links、Favorites、
                                           Upload、Audit、Stats、Catalog、Users、NotFound
   vite.config.js / nginx.conf / Dockerfile
-docs/                                     毕设文档（见第九节）
+docs/                                     毕设文档：requirements/design/api 等 + defense/ 交付包说明 + code-optimization.md（见第九节）
 scripts/dev.sh                            本地一键启动脚本
 docker-compose.yml                        mysql + recommend + backend + web 四容器编排
 .github/workflows/ci.yml                  后端测试、推荐测试、前端构建三个 job
@@ -229,6 +229,9 @@ python3 -m unittest discover -s tests -v
 | [docs/tech-stack.md](docs/tech-stack.md) | 技术栈汇总（版本、作用、项目落点） |
 | [docs/meeting-tech-notes.md](docs/meeting-tech-notes.md) | 往期课程会议的技术线索与引用 |
 | [docs/reference-alignment.md](docs/reference-alignment.md) | 桌面参考素材的采纳与取舍 |
+| [docs/code-optimization.md](docs/code-optimization.md) | 代码优化记录：逐文件改动清单、性能实测（统计概览 −40.7%、相似度 1.45×）、99+8 条请求逐字节比对、二次检查清单 |
+| [docs/defense/source-notes.md](docs/defense/source-notes.md) | 交付包源码说明：目录构成、构建命令、文档对照、已知边界 |
+| [docs/defense/materials-index.md](docs/defense/materials-index.md) | 答辩材料包索引：PPT、方案、论文、演示、源码的目录与取用顺序 |
 
 ## 十、已知限制
 
