@@ -67,7 +67,7 @@ backend/                                  Spring Boot 3.3 + MyBatis-Plus
     logback-spring.xml                    控制台 + 滚动文件日志（含 traceId）
     mapper/ResourceSearchMapper.xml       多条件检索动态 SQL（<where> + <if> + #{}）
   src/test/java/com/college/reshub/
-    ApiIntegrationTest.java               9 个 MockMvc 集成测试
+    ApiIntegrationTest.java               12 个 MockMvc 集成测试
     service/SimilarityServiceTest.java    4 个相似度单元测试
   sql/mysql-schema.sql                    MySQL 8.0 建表脚本
   Dockerfile                              多阶段构建（Maven + JRE 21）
@@ -222,7 +222,7 @@ python3 -m unittest discover -s tests -v
 | [docs/design.md](docs/design.md) | 系统设计说明书：架构图、技术选型、模块职责、四张时序图、相似度与协同过滤算法、权限/异常/缓存/日志设计 |
 | [docs/database.md](docs/database.md) | 数据库设计说明书：ER 图、12 张表字段与索引、枚举字典、典型 SQL |
 | [docs/api.md](docs/api.md) | 接口文档：分模块接口、参数、响应示例、错误码、Swagger 调试与 curl 示例 |
-| [docs/test-report.md](docs/test-report.md) | 系统测试报告：环境、策略、13+7 用例结果、接口冒烟、缺陷与修复、结论 |
+| [docs/test-report.md](docs/test-report.md) | 系统测试报告：环境、策略、16+7 用例结果、接口冒烟、缺陷与修复、结论 |
 | [docs/deployment.md](docs/deployment.md) | 部署与运维手册：本地/Docker 部署、环境变量、健康检查、日志与 traceId、备份恢复、FAQ |
 | [docs/thesis-outline.md](docs/thesis-outline.md) | 毕业论文写作提纲：摘要要点、章节结构、可引用事实、创新点、图表清单 |
 | [docs/defense-qa.md](docs/defense-qa.md) | 答辩速查：按真实代码整理的问答，含推荐、缓存、安全、工程化追问 |
