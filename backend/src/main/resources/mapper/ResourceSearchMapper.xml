@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.college.reshub.mapper.ResourceSearchMapper">
+
+    <sql id="resourceColumns">
+        id, type, category, title, description, course_id, chapter_id, competition_category_id,
+        uploader_id, version, tags, file_name, file_path, file_size, external_url,
+        audit_status, audit_remark, shelf_status, view_count, download_count,
+        favorite_count, created_at, updated_at
+    </sql>
+
+    <!-- 多条件筛选 + 关键词检索：<where> 自动去掉多余 AND，<if> 按需拼条件 -->
+    <select id="search" resultType="com.college.reshub.entity.Resource">
+        SELECT
+        <include refid="resourceColumns"/>
+        FROM resource_item
+        <where>
+            <if test="type != null and type != ''">
+                AND type = #{type}
+            </if>
+            <if test="category != null and category != ''">
+                AND category = #{category}
+            </if>
+            <if test="courseId != null">
+                AND course_id = #{courseId}
+            </if>
+            <if test="chapterId != null">
+                AND chapter_id = #{chapterId}
+            </if>
+            <if test="competitionCategoryId != null">
+                AND competition_category_id = #{competitionCategoryId}
+            </if>
+            <if test="auditStatus != null and auditStatus != ''">
+                AND audit_status = #{auditStatus}
+            </if>
+            <if test="shelfStatus != null and shelfStatus != ''">
+                AND shelf_status = #{shelfStatus}
+            </if>
+            <if test="uploaderId != null">
+                AND uploader_id = #{uploaderId}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                title LIKE CONCAT('%', #{keyword}, '%')
+                OR tags LIKE CONCAT('%', #{keyword}, '%')
+                OR description LIKE CONCAT('%', #{keyword}, '%')
+                )
+            </if>
+        </where>
+        ORDER BY created_at DESC, id DESC
+    </select>
+</mapper>

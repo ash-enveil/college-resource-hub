@@ -1,0 +1,32 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:reshub-test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+
+app:
+  storage:
+    root: ./target/test-uploads
+    allowed-extensions: md,pdf,txt
+  jwt:
+    secret: test-secret-key-for-integration-test-only-32bytes
+    expire-minutes: 60
+  recommend:
+    base-url: http://127.0.0.1:1
+    connect-timeout-ms: 100
+    read-timeout-ms: 100
+  similarity:
+    threshold: 0.6
+    candidate-limit: 200
+  seed:
+    enabled: true
+    password: "123456"
+
+logging:
+  level:
+    com.college.reshub: WARN
